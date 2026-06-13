@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"/>
+<title>Fritten-Fritz – Imbiss Simulator</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="game-canvas"></canvas>
+
+  <!-- ===== HUD (visible while playing) ===== -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"></div>
+
+    <div id="topbar">
+      <div class="hud-box" id="day-box">
+        <span id="hud-day">Tag 1</span>
+        <span id="hud-clock">11:00</span>
+      </div>
+      <div id="orders"></div>
+      <div class="hud-box" id="stats-box">
+        <span id="hud-money">20,00 €</span>
+        <span id="hud-score">★ 0</span>
+        <span id="hud-rep">⭐⭐⭐</span>
+      </div>
+    </div>
+
+    <div id="banner" class="hidden"></div>
+    <div id="combo" class="hidden"></div>
+    <div id="toasts"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="held-box"><span id="held-label">Hände frei</span></div>
+  </div>
+
+  <!-- ===== Start menu ===== -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>🍟 FRITTEN-FRITZ 🌭</h1>
+      <p class="subtitle">Der Imbiss-Simulator</p>
+      <p>Brate Pommes, grille Wurst, schnibbel Currywurst<br/>und mach die Kundschaft glücklich!</p>
+      <div class="controls-help">
+        <div><b>WASD</b> Bewegen</div>
+        <div><b>Maus</b> Umsehen</div>
+        <div><b>E</b> Nehmen / Ablegen / Servieren</div>
+        <div><b>Linksklick</b> Wenden / Schneiden / Verscheuchen</div>
+      </div>
+      <button id="btn-start" class="big-btn">Schicht starten!</button>
+      <p class="tiny">Tipp: Soßen kommen immer auf das zuletzt passende Essen auf deinem Tablett.</p>
+    </div>
+  </div>
+
+  <!-- ===== Pause ===== -->
+  <div id="pause" class="overlay hidden">
+    <div class="panel">
+      <h1>⏸ Pause</h1>
+      <p>Der Imbiss wartet auf dich…</p>
+      <button id="btn-resume" class="big-btn">Weiter geht's!</button>
+    </div>
+  </div>
+
+  <!-- ===== Daily summary ===== -->
+  <div id="summary" class="overlay hidden">
+    <div class="panel">
+      <h1 id="summary-title">Feierabend!</h1>
+      <div id="summary-stats"></div>
+      <button id="btn-to-shop" class="big-btn">Zum Großhandel →</button>
+    </div>
+  </div>
+
+  <!-- ===== Upgrade shop ===== -->
+  <div id="shop" class="overlay hidden">
+    <div class="panel wide">
+      <h1>🛒 Großhandel</h1>
+      <p>Investiere in deine Bude! Kasse: <b id="shop-money"></b></p>
+      <div id="shop-items"></div>
+      <button id="btn-next-day" class="big-btn">Nächsten Tag starten →</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
