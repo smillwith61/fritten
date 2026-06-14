@@ -10,6 +10,7 @@
 // identical across rebuilds (cook-state changes, added sauces, ...).
 import * as THREE from 'three';
 import { vox, buildVoxels } from './voxel.js';
+import { getModel, modelTopY } from './models.js';
 
 export const SAUCES = {
   ketchup: { label: 'Ketchup', color: 0xd62828 },
@@ -73,6 +74,23 @@ function drizzle(cubes, rnd, color, { y = 0.17, len = 0.28, zOff = 0, phase = 0 
       s: 0.032, sy: 0.02, c: shade(color, rnd, 0.04),
     });
   }
+}
+
+/** Sauce drizzles to sit on top of a (model or voxel) food item. (Onions use a model.) */
+function toppers(item, rnd, topY, halfX = 0.3) {
+  const cubes = [];
+  item.sauces.forEach((sc, i) =>
+    drizzle(cubes, rnd, SAUCES[sc]?.color ?? 0xffffff, { y: topY + i * 0.012, len: halfX, zOff: -0.02 + i * 0.03, phase: i * 1.9 }));
+  return cubes.length ? buildVoxels(cubes) : null;
+}
+
+/** Onions clump model, nestled a bit INTO the food so it doesn't float as a ball. */
+function addOnions(group, rnd, topY) {
+  const o = getModel('onions', null);
+  if (!o) return;
+  o.position.set((rnd() - 0.5) * 0.06, topY - 0.045, (rnd() - 0.5) * 0.06); // sink ~half into the meal
+  o.rotation.y = rnd() * Math.PI;
+  group.add(o);
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +173,18 @@ const SCHALE_RED = 0xd0301f, SCHALE_CREAM = 0xf2e8d5;
 
 function friesMesh(item) {
   const rnd = mulberry32((item.seed ?? 7) + 13);
-  // the reference-built Schale, fries piled in on top
+  // --- real glTF fries model (cook-state tint) + procedural toppings on top ---
+  // (Schale removed for now — the fries model & its serving dish are being reworked.)
+  const model = getModel('fries', item.cook);
+  if (model) {
+    const g = new THREE.Group();
+    g.add(model);
+    if (item.onions) addOnions(g, rnd, modelTopY('fries'));
+    const top = toppers(item, rnd, modelTopY('fries') + 0.02, 0.30); // sauce on top of onions
+    if (top) g.add(top);
+    return g;
+  }
+  // --- fallback: procedural voxel Schale + fries ---
   const cubes = schaleVoxels({ seed: item.seed ?? 7 });
 
   // --- the fries: rotated voxel sticks fanning up & outwards ---
@@ -218,6 +247,24 @@ const CROSS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]; // plus-shaped cross-s
 
 function wurstMesh(item) {
   const rnd = mulberry32((item.seed ?? 7) + 31);
+  // --- real glTF sausage model; sliced currywurst adds curry sauce on top ---
+  const model = getModel('sausage', item.cook);
+  if (model) {
+    const g = new THREE.Group();
+    g.add(model);
+    if (item.sliced) {
+      const ty = modelTopY('sausage');
+      const t = [];
+      item.sauces.forEach((sc, i) =>
+        drizzle(t, rnd, SAUCES[sc]?.color ?? 0xffffff, { y: ty + 0.01 + i * 0.012, len: 0.34, zOff: -0.02 + i * 0.03, phase: i * 2.1 }));
+      if (item.sauces.includes('curry'))
+        for (let k = 0; k < 12; k++)
+          t.push({ x: (rnd() - 0.5) * 0.34, y: ty + 0.02 + rnd() * 0.02, z: (rnd() - 0.5) * 0.1, s: 0.011, c: shade(0x8a3c10, rnd, 0.06) });
+      if (t.length) g.add(buildVoxels(t));
+    }
+    return g;
+  }
+  // --- fallback: procedural voxel wurst ---
   const cubes = [];
   const pal = WURST_PALETTES[item.cook] ?? WURST_PALETTES.raw;
 
@@ -287,6 +334,12 @@ const SCHNITZEL_PALETTES = {
 
 function schnitzelMesh(item) {
   const rnd = mulberry32((item.seed ?? 7) + 47);
+  // --- real glTF model (cook-state tint) ---
+  // Wrap in a Group so callers that do mesh.scale.setScalar(...) (fryer, tray,
+  // hand) multiply the group and the model keeps its own SCALE underneath.
+  const model = getModel('schnitzel', item.cook);
+  if (model) { const g = new THREE.Group(); g.add(model); return g; }
+  // --- fallback: procedural voxel schnitzel ---
   const cubes = [];
   const pal = SCHNITZEL_PALETTES[item.cook] ?? SCHNITZEL_PALETTES.raw;
   // paper plate

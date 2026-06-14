@@ -39,7 +39,7 @@ export class Game {
     this.day = 1;
     this.combo = 0;
     this.comboTimer = 0;
-    this.upgrades = { fryerSpeed: 1, grillSlots: 2, patience: 1, tip: 1, schnitzel: false };
+    this.upgrades = { fryerSpeed: 1, patience: 1, tip: 1, schnitzel: false };
     this.flags = { overheatT: 0, extraMayo: false };
     this.stats = this.freshStats();
     this.pigeon = null;
@@ -115,7 +115,6 @@ export class Game {
   shopItems() {
     return [
       { id: 'fryer', icon: '⚡', name: 'Turbo-Fritteuse', cost: 80, desc: 'Frittiert 35% schneller. Zeit ist Geld!', owned: this.upgrades.fryerSpeed > 1, apply: () => (this.upgrades.fryerSpeed = 1.35) },
-      { id: 'grill', icon: '🔥', name: 'XXL-Grill', cost: 100, desc: '4 Würste gleichzeitig statt 2.', owned: this.upgrades.grillSlots > 2, apply: () => (this.upgrades.grillSlots = 4) },
       { id: 'radio', icon: '📻', name: 'Schlager-Radio', cost: 60, desc: 'Kunden warten 30% entspannter.', owned: this.upgrades.patience > 1, apply: () => (this.upgrades.patience = 1.3) },
       { id: 'deko', icon: '🌻', name: 'Blumendeko', cost: 70, desc: '+50% Trinkgeld. Hach, wie hübsch!', owned: this.upgrades.tip > 1, apply: () => (this.upgrades.tip = 1.5) },
       { id: 'werbung', icon: '📣', name: 'Werbeschild', cost: 90, desc: 'Ruf +1 Stern – mehr Kundschaft.', owned: this._adBought, apply: () => { this._adBought = true; this.rep = Math.min(5, this.rep + 1); this.ui.setRep(this.rep); } },
@@ -346,7 +345,7 @@ export class Game {
     }
 
     this.customers.update(dt);
-    this.stations.fryer.update(dt);
+    for (const f of this.stations.fryers) f.update(dt);
     this.stations.grill.update(dt);
     this.updatePigeon(dt);
     this.particles.update(dt);

@@ -83,7 +83,10 @@ export function buildVoxels(cubes) {
 
 /** Clear a holder group AND free GPU buffers of instanced voxel models. */
 export function clearGroup(g) {
-  g.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+  g.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();               // frees instance buffers (shared geo/mat untouched)
+    if (o.userData && o.userData.tintMat) o.userData.tintMat.dispose(); // per-item cloned model material
+  });
   g.clear();
 }
 

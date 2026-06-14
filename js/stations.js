@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { vox, voxGroup, hitbox, textPlane, clearGroup } from './voxel.js';
 import { makeItemMesh, makeTrayMesh, newItem, canSauce, SAUCES, DRINKS, itemLabel } from './items.js';
+import { getModel } from './models.js';
 
 /** Cooking progress t → doneness. Perfect window is 0.8 .. 1.3. */
 function classify(t) {
@@ -34,31 +35,45 @@ function makeProgressBar() {
   };
 }
 
-// ---------------------------------------------------------------- shelves ---
+// ---------------------------------------------------------------- crates ---
 
-/** Crate/fridge that hands out one raw ingredient. */
-class IngredientShelf {
-  constructor(game, { x, z, label, color, makeIt, deco }) {
+/**
+ * The food-crates model holds three compartments (fries / sausage / schnitzel)
+ * with the raw food built into the model. We sit it on a low base and add three
+ * top-pickup hitboxes, one per compartment along the model's long (local Z) axis.
+ * Slots are defined in the model's own frame, then the whole group is rotated so
+ * the row runs along the back wall.
+ */
+class FoodCrate {
+  constructor(game, x, z, rotation = Math.PI / 2) {
     this.game = game;
-    this.label = label;
-    this.makeIt = makeIt;
-    const g = voxGroup([
-      [0.9, 0.9, 0.7, 0x8a5a33, 0, 0.45, 0],
-      [0.8, 0.5, 0.62, color, 0, 0.85, 0],
-    ]);
-    if (deco) deco(g);
+    const g = new THREE.Group();
+    const body = getModel('foodcrates', null);
+    if (body) g.add(body); // crate sits directly on the ground
+
+    // compartments along local +Z … -Z = fries, sausage, schnitzel (as authored)
+    const SP = 0.62;            // compartment spacing (≈0.33 × scale 1.9)
+    const defs = [
+      { oz: SP,  label: 'Rohe Pommes',    make: () => newItem('fries') },
+      { oz: 0,   label: 'Rohe Bratwurst', make: () => newItem('wurst') },
+      { oz: -SP, label: 'Rohes Schnitzel', make: () => newItem('schnitzel') },
+    ];
+    for (const d of defs) {
+      const hit = hitbox(0.95, 0.7, 0.55, 0, 0.4, d.oz); // reach in from the top
+      g.add(hit);
+      game.addInteract(hit, {
+        prompt: () => (game.player.held ? null : `${d.label} nehmen [E]`),
+        interact: () => {
+          if (game.player.held) { game.ui.toast('Erst die Hände frei machen!'); return; }
+          game.player.setHeld({ kind: 'item', item: d.make() });
+          game.sounds.pop();
+        },
+      });
+    }
+
     g.position.set(x, 0, z);
+    g.rotation.y = rotation; // long axis runs along the back wall
     game.scene.add(g);
-    const hit = hitbox(1, 1.3, 0.9, 0, 0.65, 0);
-    g.add(hit);
-    game.addInteract(hit, {
-      prompt: () => (game.player.held ? null : `${label} nehmen [E]`),
-      interact: () => {
-        if (game.player.held) { game.ui.toast('Erst die Hände frei machen!'); return; }
-        game.player.setHeld({ kind: 'item', item: this.makeIt() });
-        game.sounds.pop();
-      },
-    });
   }
 }
 
@@ -89,15 +104,15 @@ export class Fryer {
     this.game = game;
     this.baseRate = 0.11; // doneness units per second → perfect after ~7-12s
     const g = new THREE.Group();
-    g.add(vox(1.6, 1.0, 1.0, 0x9aa3ad, 0, 0.5, 0));
-    g.add(vox(1.6, 0.1, 1.0, 0x7d8893, 0, 1.02, 0));
-    const label = textPlane(['FRITTEUSE'], { w: 1.2, h: 0.3, bg: '#5a646e', fg: '#ffe9b0', font: 40 });
-    label.position.set(0, 0.55, 0.51);
-    g.add(label);
+    // counter for the countertop fryer to stand on (long side runs along the wall)
+    g.add(vox(0.62, 0.82, 0.95, 0x8a5a33, 0, 0.41, 0));
+    g.add(vox(0.62, 0.06, 0.95, 0xb98b54, 0, 0.82, 0));
+    // fryer model on top, turned so its long side sits against the wall
+    const body = getModel('fryer', null);
+    if (body) { body.position.set(0, 0.85, 0); body.rotation.y = 0; g.add(body); }
     this.slots = [];
-    for (let i = 0; i < 2; i++) this.addSlot(g, -0.4 + i * 0.8);
+    this.addSlot(g, 0); // single basket
     g.position.set(x, 0, z);
-    g.rotation.y = Math.PI / 2; // oil baskets face into the room (fryer on left wall)
     game.scene.add(g);
     this.group = g;
     this._partT = 0;
@@ -105,27 +120,14 @@ export class Fryer {
 
   addSlot(g, ox) {
     const slot = { item: null, t: 0, lastClass: 'raw', meshHolder: new THREE.Group() };
-    // oil basin + basket
-    g.add(vox(0.66, 0.06, 0.7, 0x6b5510, ox, 1.05, 0));
-    const basket = voxGroup([
-      [0.5, 0.04, 0.5, 0x444444, 0, 0, 0],
-      [0.5, 0.18, 0.04, 0x444444, 0, 0.1, -0.23],
-      [0.5, 0.18, 0.04, 0x444444, 0, 0.1, 0.23],
-      [0.04, 0.18, 0.5, 0x444444, -0.23, 0.1, 0],
-      [0.04, 0.18, 0.5, 0x444444, 0.23, 0.1, 0],
-      [0.04, 0.04, 0.34, 0x222222, 0.32, 0.22, 0],
-    ]);
-    basket.position.set(ox, 1.08, 0);
-    g.add(basket);
-    slot.meshHolder.position.set(ox, 1.1, 0);
+    slot.meshHolder.position.set(ox, 1.16, 0); // low & centred in the fryer well
     g.add(slot.meshHolder);
     slot.bar = makeProgressBar();
-    slot.bar.group.position.set(ox, 1.55, 0);
+    slot.bar.group.position.set(ox, 1.5, 0);
     g.add(slot.bar.group);
     slot.worldPos = new THREE.Vector3();
-    slot.holderRef = slot.meshHolder;
 
-    const hit = hitbox(0.7, 0.7, 0.8, ox, 1.2, 0);
+    const hit = hitbox(0.5, 0.55, 0.5, ox, 1.18, 0);
     g.add(hit);
     const game = this.game;
     game.addInteract(hit, {
@@ -212,39 +214,50 @@ export class Fryer {
 
 // ----------------------------------------------------------------- grill ----
 
+// Half-height of a grilled wurst in grill space (sausage model height ≈0.30 ×
+// model scale 0.42 × grill scale 0.95 ≈ 0.12, so centre ≈0.06). Used as the
+// flip pivot so wenden spins the wurst in place.
+const GRILL_PIVOT = 0.06;
+const GRILL_SURFACE_Y = 0.97; // resting height of a wurst on the grill grates
+
 export class Grill {
   constructor(game, x, z) {
     this.game = game;
     this.baseRate = 0.1;
     const g = new THREE.Group();
-    g.add(vox(1.1, 1.0, 1.8, 0x4a4f55, 0, 0.5, 0));
-    g.add(vox(1.0, 0.06, 1.7, 0x2a2d30, 0, 1.04, 0));
-    for (let i = 0; i < 6; i++) g.add(vox(0.96, 0.03, 0.06, 0x111111, 0, 1.08, -0.7 + i * 0.28)); // grates
+    // full grill model (includes its own counter); right side (controls) against the wall
+    const body = getModel('grill', null);
+    if (body) { body.rotation.y = Math.PI; g.add(body); }
+    else { g.add(vox(1.1, 1.0, 1.8, 0x4a4f55, 0, 0.5, 0)); g.add(vox(1.0, 0.06, 1.7, 0x2a2d30, 0, 1.04, 0)); }
     this.group = g;
     this.slots = [];
-    const slotZ = [-0.5, -0.05, 0.4, 0.85];
-    for (let i = 0; i < 4; i++) this.addSlot(g, slotZ[i] - 0.18, i >= 2); // last 2 locked until upgrade
+    // 3 cooking spots along Z, fitted onto the model's surface (reachable depth axis).
+    const slotZ = [-0.24, 0, 0.24];
+    for (const oz of slotZ) this.addSlot(g, oz);
     g.position.set(x, 0, z);
-    g.rotation.y = -Math.PI / 2; // grill along the right wall
     game.scene.add(g);
     this._partT = 0;
   }
 
-  addSlot(g, oz, locked) {
-    const slot = { item: null, t: 0, flipped: false, lastClass: 'raw', locked, meshHolder: new THREE.Group() };
-    slot.meshHolder.position.set(0, 1.12, oz);
+  addSlot(g, oz) {
+    const slot = { item: null, t: 0, flipped: false, lastClass: 'raw', meshHolder: new THREE.Group() };
+    slot.meshHolder.position.set(0, GRILL_SURFACE_Y, oz);  // sits on the grill model's surface
+    // The wurst is parented to this pivot whose origin is at the wurst's CENTER,
+    // so a 180° flip spins it in place instead of swinging it through the grill.
+    slot.flip = new THREE.Group();
+    slot.flip.position.y = GRILL_PIVOT;
+    slot.meshHolder.add(slot.flip);
     g.add(slot.meshHolder);
     slot.bar = makeProgressBar();
-    slot.bar.group.position.set(0, 1.55, oz);
+    slot.bar.group.position.set(0, 1.45, oz);
     g.add(slot.bar.group);
     slot.worldPos = new THREE.Vector3();
 
-    const hit = hitbox(0.9, 0.6, 0.4, 0, 1.25, oz);
+    const hit = hitbox(0.7, 0.5, 0.18, 0, 1.1, oz);
     g.add(hit);
     const game = this.game;
     game.addInteract(hit, {
       prompt: () => {
-        if (slot.locked && game.upgrades.grillSlots <= this.slots.indexOf(slot)) return null;
         const held = game.player.held;
         if (slot.item) {
           if (!held) return `Wurst nehmen [E]${slot.flipped ? '' : ' · Wenden [Klick]'}`;
@@ -255,7 +268,6 @@ export class Grill {
         return held ? null : 'Grill (frei)';
       },
       interact: () => {
-        if (slot.locked && game.upgrades.grillSlots <= this.slots.indexOf(slot)) return;
         const held = game.player.held;
         if (slot.item) {
           if (held) { game.ui.toast('Hände frei machen!'); return; }
@@ -270,13 +282,15 @@ export class Grill {
           slot.item = null;
           slot.t = 0;
           slot.flipped = false;
-          clearGroup(slot.meshHolder);
+          clearGroup(slot.flip);          // clear the wurst, keep the pivot group
+          slot.flip.rotation.x = 0;
           slot.bar.group.visible = false;
         } else if (held?.kind === 'item' && held.item.type === 'wurst' && held.item.cook === 'raw') {
           slot.item = held.item;
           slot.t = 0;
           slot.flipped = false;
           slot.lastClass = 'raw';
+          slot.flip.rotation.x = 0;
           game.player.setHeld(null);
           this.refreshMesh(slot);
           slot.bar.group.visible = true;
@@ -288,9 +302,9 @@ export class Grill {
       action: () => {
         if (!slot.item || slot.flipped) return;
         slot.flipped = true;
-        slot.meshHolder.rotation.x += Math.PI; // satisfying little flip
-        slot.meshHolder.position.y = 1.2;
-        setTimeout(() => { slot.meshHolder.position.y = 1.12; }, 90);
+        slot.flip.rotation.x += Math.PI;                       // spins around the wurst's centre
+        slot.meshHolder.position.y = GRILL_SURFACE_Y + 0.08;   // little hop
+        setTimeout(() => { slot.meshHolder.position.y = GRILL_SURFACE_Y; }, 90);
         game.sounds.pop();
         slot.meshHolder.getWorldPosition(slot.worldPos);
         game.particles.steam({ x: slot.worldPos.x, y: slot.worldPos.y + 0.1, z: slot.worldPos.z });
@@ -300,13 +314,14 @@ export class Grill {
   }
 
   refreshMesh(slot) {
-    const rot = slot.meshHolder.rotation.x;
-    clearGroup(slot.meshHolder);
+    const rot = slot.flip.rotation.x;   // preserve flip state across re-builds
+    clearGroup(slot.flip);
     if (slot.item) {
       const m = makeItemMesh({ ...slot.item, cook: classify(slot.t) });
       m.scale.setScalar(0.95);
-      slot.meshHolder.add(m);
-      slot.meshHolder.rotation.x = rot;
+      m.position.y = -GRILL_PIVOT;       // drop so the wurst rests on the grates
+      slot.flip.add(m);
+      slot.flip.rotation.x = rot;
     }
   }
 
@@ -342,12 +357,12 @@ export class CuttingBoard {
     this.item = null;
     this.chops = 0;
     const g = new THREE.Group();
-    g.add(vox(0.9, 0.9, 0.8, 0x8a5a33, 0, 0.45, 0));
-    g.add(vox(0.7, 0.06, 0.5, 0xd9c79a, 0, 0.93, 0));
-    g.add(vox(0.06, 0.04, 0.3, 0x999999, 0.3, 0.97, 0.15)); // knife
-    g.add(vox(0.05, 0.05, 0.12, 0x5a3a1a, 0.3, 0.97, 0.34));
+    g.add(vox(0.9, 0.9, 0.85, 0x8a5a33, 0, 0.45, 0)); // counter the board rests on
+    const board = getModel('cuttingboard', null);
+    if (board) { board.position.set(0, 0.9, 0); g.add(board); }
+    else { g.add(vox(0.7, 0.06, 0.5, 0xd9c79a, 0, 0.93, 0)); }
     this.holder = new THREE.Group();
-    this.holder.position.set(-0.05, 0.96, 0);
+    this.holder.position.set(0, 0.97, 0); // chopped wurst sits on the board
     g.add(this.holder);
     g.position.set(x, 0, z);
     game.scene.add(g);
@@ -421,26 +436,35 @@ export class SauceStation {
   constructor(game, x, z) {
     this.game = game;
     const g = new THREE.Group();
-    g.add(vox(1.7, 0.9, 0.7, 0x8a5a33, 0, 0.45, 0));
-    g.add(vox(1.7, 0.06, 0.7, 0xd9c79a, 0, 0.93, 0));
+    const body = getModel('saucestation', null);
+    if (body) g.add(body);
+    else { g.add(vox(1.7, 0.9, 0.7, 0x8a5a33, 0, 0.45, 0)); g.add(vox(1.7, 0.06, 0.7, 0xd9c79a, 0, 0.93, 0)); }
     g.position.set(x, 0, z);
+    g.rotation.y = Math.PI * 1.5; // rotated a further 180°
     game.scene.add(g);
 
+    // 3 bottle circles on the back ledge (local -x, y≈1.27 after scale) along Z;
+    // onions on the lower front work surface. (Positions measured from the model.)
+    const LX = -0.39, LY = 1.27, SP = 0.36;
     const parts = [
-      { key: 'ketchup', label: 'Ketchup', color: SAUCES.ketchup.color, ox: -0.6 },
-      { key: 'mayo', label: 'Mayo', color: SAUCES.mayo.color, ox: -0.2 },
-      { key: 'curry', label: 'Currysoße', color: SAUCES.curry.color, ox: 0.2 },
-      { key: 'onions', label: 'Zwiebeln', color: 0xf8f3e0, ox: 0.6 },
+      { key: 'ketchup', label: 'Ketchup', color: SAUCES.ketchup.color, pos: [LX, LY, SP] },
+      { key: 'mayo', label: 'Mayo', color: SAUCES.mayo.color, pos: [LX, LY, 0] },
+      { key: 'curry', label: 'Currysoße', color: SAUCES.curry.color, pos: [LX, LY, -SP] },
+      { key: 'onions', label: 'Zwiebeln', color: 0xf8f3e0, pos: [0.12, 1.06, 0.34] },
     ];
     for (const p of parts) {
       if (p.key === 'onions') {
-        g.add(vox(0.26, 0.1, 0.26, 0xb5783f, p.ox, 1.0, 0));
-        for (let i = 0; i < 3; i++) g.add(vox(0.06, 0.05, 0.06, p.color, p.ox - 0.06 + i * 0.06, 1.08, 0));
+        // onions clump model on the counter (origin is centred → lift so it rests)
+        const o = getModel('onions', null);
+        if (o) { o.scale.setScalar(0.3); o.position.set(p.pos[0], p.pos[1] + 0.06, p.pos[2]); g.add(o); }
+        else { g.add(vox(0.26, 0.1, 0.26, 0xb5783f, p.pos[0], p.pos[1], p.pos[2])); }
       } else {
-        g.add(vox(0.14, 0.34, 0.14, p.color, p.ox, 1.12, 0));
-        g.add(vox(0.06, 0.1, 0.06, 0xcc2222, p.ox, 1.36, 0));
+        // ketchup / mayo / curry → real glTF bottle slotted into the back-ledge holes
+        const bottle = getModel(p.key, null);
+        if (bottle) { bottle.position.set(p.pos[0], p.pos[1], p.pos[2]); g.add(bottle); }
+        else { g.add(vox(0.14, 0.34, 0.14, p.color, p.pos[0], p.pos[1] + 0.16, p.pos[2])); }
       }
-      const hit = hitbox(0.36, 0.7, 0.5, p.ox, 1.2, 0);
+      const hit = hitbox(0.7, 0.8, 0.3, p.pos[0] + 0.2, p.pos[1] - 0.05, p.pos[2]);
       g.add(hit);
       hit.updateMatrixWorld(true);
       const wp = new THREE.Vector3();
@@ -484,17 +508,19 @@ export class SauceStation {
 export class DrinkFridge {
   constructor(game, x, z) {
     const g = new THREE.Group();
-    g.add(vox(1.3, 2.0, 0.8, 0xe8e8e8, 0, 1.0, 0));
-    g.add(vox(1.1, 1.6, 0.1, 0xa8d8f0, 0, 1.1, 0.4));
+    const body = getModel('fridge', null);   // open-front cooler model
+    if (body) g.add(body);
+    else { g.add(vox(1.3, 2.0, 0.8, 0xe8e8e8, 0, 1.0, 0)); g.add(vox(1.1, 1.6, 0.1, 0xa8d8f0, 0, 1.1, 0.4)); }
     const drinks = Object.keys(DRINKS);
     drinks.forEach((key, i) => {
       const d = DRINKS[key];
-      const ox = -0.38 + i * 0.38;
+      const oz = -0.19 + i * 0.19;            // 3 columns along Z (open shelf face is local +x)
+      // colour-coded bottles on the shelves at the open +x face
       for (let row = 0; row < 3; row++) {
-        g.add(vox(0.12, 0.26, 0.12, d.color, ox, 0.55 + row * 0.5, 0.3));
-        g.add(vox(0.07, 0.05, 0.07, d.cap, ox, 0.7 + row * 0.5, 0.3));
+        g.add(vox(0.1, 0.2, 0.1, d.color, 0.26, 0.5 + row * 0.52, oz));
+        g.add(vox(0.06, 0.05, 0.06, d.cap, 0.26, 0.63 + row * 0.52, oz));
       }
-      const hit = hitbox(0.36, 1.9, 0.7, ox, 1.0, 0.2);
+      const hit = hitbox(0.5, 1.9, 0.18, 0.25, 1.0, oz);
       g.add(hit);
       game.addInteract(hit, {
         prompt: () => {
@@ -520,7 +546,7 @@ export class DrinkFridge {
       });
     });
     g.position.set(x, 0, z);
-    g.rotation.y = Math.PI; // door faces into the room from the back wall
+    g.rotation.y = Math.PI / 2; // open shelf face (+x) points toward the player
     game.scene.add(g);
   }
 }
@@ -531,16 +557,17 @@ export class AssemblyIsland {
   constructor(game, x, z) {
     this.game = game;
     const g = new THREE.Group();
-    g.add(vox(3.4, 0.9, 1.1, 0x8a5a33, 0, 0.45, 0));
-    g.add(vox(3.4, 0.08, 1.1, 0xd9c79a, 0, 0.94, 0));
+    const body = getModel('assemblyisland', null);
+    if (body) g.add(body);
+    else { g.add(vox(3.4, 0.9, 1.1, 0x8a5a33, 0, 0.45, 0)); g.add(vox(3.4, 0.08, 1.1, 0xd9c79a, 0, 0.94, 0)); }
     this.spots = [];
-    const xs = [-1.1, 0, 1.1];
-    for (const ox of xs) {
+    const TOP = 1.4;              // model top surface height (≈0.678 × scale 2.1)
+    const zs = [-0.7, 0, 0.7];    // 3 tray spots along the model's long (local Z) axis
+    for (const oz of zs) {
       const spot = { tray: null, holder: new THREE.Group() };
-      g.add(vox(0.8, 0.02, 0.54, 0xc4b288, ox, 0.99, 0)); // marked spot
-      spot.holder.position.set(ox, 1.0, 0);
+      spot.holder.position.set(0, TOP, oz);
       g.add(spot.holder);
-      const hit = hitbox(0.95, 0.6, 0.9, ox, 1.2, 0);
+      const hit = hitbox(0.9, 0.6, 0.45, 0, TOP + 0.2, oz);
       g.add(hit);
       game.addInteract(hit, {
         prompt: () => {
@@ -576,6 +603,7 @@ export class AssemblyIsland {
       this.spots.push(spot);
     }
     g.position.set(x, 0, z);
+    g.rotation.y = Math.PI + Math.PI / 2; // rotated 180° from before; runs left-right
     game.scene.add(g);
   }
 
@@ -626,14 +654,15 @@ export class ServeCounter {
 
 export class TrashBin {
   constructor(game, x, z) {
-    const g = voxGroup([
-      [0.6, 0.8, 0.6, 0x4a4f55, 0, 0.4, 0],
-      [0.7, 0.1, 0.7, 0x3a3f45, 0, 0.85, 0],
-    ]);
+    const g = new THREE.Group();
+    const body = getModel('trashcan', null);
+    if (body) g.add(body);
+    else { g.add(vox(0.6, 0.8, 0.6, 0x4a4f55, 0, 0.4, 0)); g.add(vox(0.7, 0.1, 0.7, 0x3a3f45, 0, 0.85, 0)); }
     g.position.set(x, 0, z);
+    g.rotation.y = Math.PI / 2; // rotated 90°
     game.scene.add(g);
-    const wp = new THREE.Vector3(x, 1.1, z);
-    const hit = hitbox(0.8, 1.2, 0.8, 0, 0.6, 0);
+    const wp = new THREE.Vector3(x, 1.0, z);
+    const hit = hitbox(0.6, 1.1, 0.65, 0, 0.55, 0);
     g.add(hit);
     game.addInteract(hit, {
       prompt: () => (game.player.held ? 'Wegwerfen [E]' : 'Mülleimer'),
@@ -654,32 +683,19 @@ export class TrashBin {
 // ------------------------------------------------------------- factory ------
 
 export function createStations(game) {
-  // back wall: ingredient shelves + trays + drinks
-  new IngredientShelf(game, {
-    x: -4.2, z: 3.2, label: 'Rohe Pommes', color: 0xf7eebc,
-    makeIt: () => newItem('fries'),
-    deco: (g) => { for (let i = 0; i < 5; i++) g.add(vox(0.05, 0.22, 0.05, 0xf7eebc, -0.2 + i * 0.1, 1.18, 0)); },
-  });
-  new IngredientShelf(game, {
-    x: -3.0, z: 3.2, label: 'Rohe Bratwurst', color: 0xdf9b96,
-    makeIt: () => newItem('wurst'),
-    deco: (g) => { g.add(vox(0.5, 0.1, 0.12, 0xdf9b96, 0, 1.16, 0)); g.add(vox(0.5, 0.1, 0.12, 0xdf9b96, 0.05, 1.16, 0.18)); },
-  });
-  new IngredientShelf(game, {
-    x: -1.8, z: 3.2, label: 'Rohes Schnitzel', color: 0xf3d2a6,
-    makeIt: () => newItem('schnitzel'),
-    deco: (g) => g.add(vox(0.45, 0.06, 0.35, 0xf3d2a6, 0, 1.14, 0)),
-  });
+  // back wall: food crates (fries/sausage/schnitzel) + trays + drinks
+  new FoodCrate(game, -3.0, 3.15);
   new TrayStack(game, -0.5, 3.2);
   const fridge = new DrinkFridge(game, 3.9, 3.3);
 
-  const fryer = new Fryer(game, -4.4, 0.6);
-  const grill = new Grill(game, 4.4, 0.3);
+  const fryer1 = new Fryer(game, -4.4, 0.25);
+  const fryer2 = new Fryer(game, -4.4, 1.45);
+  const grill = new Grill(game, 4.25, 0.3);
   const board = new CuttingBoard(game, 4.3, 1.9);
   const sauce = new SauceStation(game, -3.0, -1.4);
   const island = new AssemblyIsland(game, 0, 0.6);
   const serve = new ServeCounter(game);
   const trash = new TrashBin(game, 1.8, 3.2);
 
-  return { fryer, grill, board, sauce, island, serve, trash, fridge };
+  return { fryers: [fryer1, fryer2], grill, board, sauce, island, serve, trash, fridge };
 }
